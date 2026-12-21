@@ -18,7 +18,7 @@ class SaveFormatTest {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
-        allowSpecialFloatingPointLiterals = true
+        allowSpecialFloatingPointValues = true
     }
 
     @Test

@@ -11,7 +11,7 @@ class GameStore(private val dir: File) {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
-        allowSpecialFloatingPointLiterals = true
+        allowSpecialFloatingPointValues = true
     }
     private val saveFile get() = File(dir, "save.json")
     private val historyFile get() = File(dir, "history.json")
