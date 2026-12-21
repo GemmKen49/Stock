@@ -1,0 +1,158 @@
+# Upload this file to your repository as:  .github/workflows/build-apk.yml
+#
+# Flow: you upload a project ZIP to the repository root -> this workflow extracts it, commits the
+# extracted files to the same branch, runs the unit tests, builds a signed release APK and publishes it
+# (as a workflow artifact and as a GitHub pre-release with the APK attached).
+#
+# Required repository secrets (Settings -> Secrets and variables -> Actions):
+#   KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+# Without them the APK is still built, but signed with the debug key.
+
+name: Import ZIP and build APK
+
+on:
+  push:
+    paths:
+      - '*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: import-and-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract uploaded ZIP and commit it
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob dotglob
+
+          zips=(*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "No ZIP in the repository root; building the current tree."
+            exit 0
+          fi
+
+          # Move the ZIPs out of the working tree first so the mirror step cannot delete them early.
+          stash="$RUNNER_TEMP/zips"
+          mkdir -p "$stash"
+          for z in "${zips[@]}"; do mv -- "$z" "$stash/"; done
+
+          imported=""
+          for z in "$stash"/*.zip; do
+            name="$(basename "$z")"
+            echo "::group::Importing $name"
+            work="$(mktemp -d)"
+            unzip -q -o "$z" -d "$work"
+            rm -rf "$work/__MACOSX"
+            find "$work" -name '.DS_Store' -delete
+
+            # If everything sits inside one top-level folder, use that folder as the project root.
+            entries=("$work"/*)
+            if [ ${#entries[@]} -eq 1 ] && [ -d "${entries[0]}" ]; then
+              root="${entries[0]}"
+            else
+              root="$work"
+            fi
+
+            # Safety net: never mirror something that is not a Gradle project over the repository.
+            if [ ! -f "$root/settings.gradle.kts" ] && [ ! -f "$root/settings.gradle" ]; then
+              echo "::error::$name does not contain settings.gradle(.kts) at its root. Nothing was changed."
+              exit 1
+            fi
+
+            # Mirror the ZIP into the repository. .git and .github are never touched:
+            # workflow files cannot be changed with the built-in token, so upload those by hand.
+            rm -rf "$root/.git" "$root/.github"
+            find . -mindepth 1 -maxdepth 1 ! -name '.git' ! -name '.github' -exec rm -rf {} +
+            cp -a "$root"/. ./
+            imported="$imported $name"
+            echo "::endgroup::"
+          done
+
+          [ -f gradlew ] && chmod +x gradlew || true
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The ZIP matches what is already committed."
+          else
+            git commit -q -m "Import project ZIP:${imported}"
+            git push origin "HEAD:${GITHUB_REF_NAME}" || { git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}"; }
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare release signing key
+        if: env.KEYSTORE_BASE64 != ''
+        shell: bash
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Run unit tests
+        run: chmod +x gradlew && ./gradlew --no-daemon --stacktrace testDebugUnitTest
+
+      - name: Build release APK
+        run: ./gradlew --no-daemon --stacktrace assembleRelease
+
+      - name: Name the APK
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/StockBoss-build-${{ github.run_number }}.apk"
+          ls -l dist
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StockBoss-apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Publish APK as a GitHub pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Stock Boss build ${{ github.run_number }}
+          prerelease: true
+          files: dist/*.apk
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            app/build/reports/tests
+            app/build/reports/lint-results-*.html
+          if-no-files-found: ignore
