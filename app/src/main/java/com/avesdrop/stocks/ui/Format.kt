@@ -44,3 +44,22 @@ fun depthLabel(depth: Double): String = when {
 
 /** Real-time length of one simulated trading day, for the rules text. */
 fun dayLengthText(): String = "${Cfg.TICKS_PER_DAY * Cfg.TICK_MS / 1000} s"
+
+/** "2y 40d" or "90d". */
+fun fmtSpan(days: Long): String =
+    if (days >= 252) "${days / 252}y ${days % 252}d" else "${days}d"
+
+/** Wall-clock time that [days] trading days take, e.g. "about 3.0 h" or "about 2.1 days". */
+fun realTimeText(days: Long): String {
+    val secs = days * Cfg.TICKS_PER_DAY * Cfg.TICK_MS / 1000.0
+    return when {
+        secs < 3600 -> "about ${Math.round(secs / 60.0)} min"
+        secs < 48 * 3600 -> String.format(Locale.US, "about %.1f h", secs / 3600.0)
+        else -> String.format(Locale.US, "about %.1f days", secs / 86400.0)
+    }
+}
+
+fun fmtYears(days: Int): String {
+    val y = days / 252.0
+    return if (y == Math.floor(y)) "${y.toInt()} yr" else String.format(Locale.US, "%.1f yr", y)
+}

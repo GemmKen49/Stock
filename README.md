@@ -39,3 +39,11 @@ bankroll to the target before you go broke. One run, no do-overs.
 CI builds with the workflow `.github/workflows/build-apk.yml` (kept outside this ZIP on purpose). Signing uses the
 environment variables `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`; without them the release build
 falls back to the debug key so the APK is still installable.
+
+## Modes and setup
+
+Home -> Start Simulation -> setup -> Enter Simulation. Modes: Goal run, Timed + goal, Timed leaderboard
+(finish #1 against the 16 AI traders when time is up). Difficulties: Easy, Normal, Hard, Custom
+(sliders for starting cash, goal and time limit; the goal is always at least 50% above the starting cash).
+Finished runs get a score (progress, win bonus, speed, discipline, margin-call penalty, multipliers) and
+appear in the full-screen History with per-run details.

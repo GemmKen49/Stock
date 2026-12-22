@@ -16,15 +16,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -38,21 +35,14 @@ import com.avesdrop.stocks.engine.Cfg
 import com.avesdrop.stocks.engine.Snapshot
 import com.avesdrop.stocks.engine.Status
 import com.avesdrop.stocks.engine.money
-import kotlinx.coroutines.launch
 
 @Composable
-fun MainScreen(snap: Snapshot, vm: GameViewModel, snackbar: SnackbarHostState) {
+fun MainScreen(snap: Snapshot, vm: GameViewModel, toast: ToastState) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var ticker by rememberSaveable { mutableStateOf<String?>(null) }
     var traderId by rememberSaveable { mutableStateOf<Int?>(null) }
     var activity by rememberSaveable { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val say: (String) -> Unit = { msg ->
-        scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            snackbar.showSnackbar(msg)
-        }
-    }
+    val say: (String) -> Unit = { msg -> toast.show(msg) }
 
     BackHandler(enabled = ticker != null || traderId != null || activity) {
         if (ticker != null || traderId != null) {
@@ -65,7 +55,6 @@ fun MainScreen(snap: Snapshot, vm: GameViewModel, snackbar: SnackbarHostState) {
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbar) },
         topBar = { Header(snap) },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
@@ -107,6 +96,7 @@ fun MainScreen(snap: Snapshot, vm: GameViewModel, snackbar: SnackbarHostState) {
                     else -> NewsTab(snap, onOpen = { ticker = it })
                 }
             }
+            ToastHost(toast, Modifier.align(Alignment.TopCenter))
         }
     }
 
@@ -139,14 +129,45 @@ private fun Header(snap: Snapshot) {
                 Text("Mood: ${snap.mood}", color = moodColor, style = MaterialTheme.typography.bodySmall)
             }
         }
-        BarMeter(snap.progress, color = cs.primary, heightDp = 8)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(money(snap.startCash), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-            Text(
-                "${(snap.progress * 100).toInt()}% of the way to ${money(snap.target)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = cs.onSurfaceVariant,
-            )
+        if (snap.mode.hasGoal) {
+            BarMeter(snap.progress, color = cs.primary, heightDp = 8)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(money(snap.startCash), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Text(
+                    "${(snap.progress * 100).toInt()}% of the way to ${money(snap.target)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant,
+                )
+            }
+        } else {
+            val myReturn = snap.netWorth / snap.startCash - 1.0
+            val leader = snap.traders.maxOfOrNull { it.returnPct } ?: 0.0
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    "Rank #${snap.rank} of ${snap.participants}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (snap.rank == 1) cs.tertiary else cs.onSurface,
+                )
+                Text(
+                    "You ${fmtPct(myReturn, 0)}  \u00B7  leader ${fmtPct(maxOf(leader, myReturn), 0)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant,
+                )
+            }
+        }
+        if (snap.mode.timed && snap.daysLeft >= 0) {
+            val total = snap.timeLimitDays.coerceAtLeast(1)
+            BarMeter(1.0 - snap.daysLeft.toDouble() / total, color = cs.secondary, heightDp = 4)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    "Time left ${fmtSpan(snap.daysLeft)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (snap.daysLeft < total * 0.1) cs.error else cs.onSurfaceVariant,
+                )
+                Text(realTimeText(snap.daysLeft), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            }
         }
         BarMeter(snap.tickInDay.toDouble() / Cfg.TICKS_PER_DAY, color = cs.outline, track = Color.Transparent, heightDp = 2)
         if (snap.marginWarning) {
@@ -158,9 +179,11 @@ private fun Header(snap: Snapshot) {
 @Composable
 private fun EndDialog(snap: Snapshot, onClose: () -> Unit) {
     val won = snap.status == Status.WON
+    val rec = snap.record
     val title = when (snap.status) {
         Status.WON -> "You are the Stock Boss!"
         Status.BANKRUPT -> "Bankrupt"
+        Status.TIMEUP -> "Time's up"
         else -> "Run abandoned"
     }
     AlertDialog(
@@ -168,9 +191,15 @@ private fun EndDialog(snap: Snapshot, onClose: () -> Unit) {
         title = { Text(title, fontWeight = FontWeight.Black, color = if (won) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (rec != null && rec.title.isNotEmpty()) {
+                    StatLine("Score", "${rec.score}  \u00B7  ${rec.title}", valueColor = MaterialTheme.colorScheme.primary, bold = true)
+                }
+                if (snap.mode == com.avesdrop.stocks.engine.GameMode.TIMED_RANK) {
+                    StatLine("Leaderboard place", "#${rec?.rank ?: snap.rank} of ${snap.participants}")
+                }
                 StatLine("Final net worth", money(snap.endNetWorth), bold = true)
                 StatLine("Peak net worth", money(snap.account.peakNetWorth))
-                StatLine("Difficulty", snap.difficulty.label)
+                StatLine("Mode", "${snap.mode.label} \u00B7 ${snap.difficulty.label}")
                 StatLine("Time survived", fmtDay(snap.day))
                 StatLine("Trades", snap.account.trades.toString())
                 StatLine("Margin calls", snap.account.marginCalls.toString())
@@ -178,5 +207,6 @@ private fun EndDialog(snap: Snapshot, onClose: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Back to menu") } },
+        dismissButton = null,
     )
 }

@@ -1,7 +1,7 @@
 package com.avesdrop.stocks.data
 
 import android.content.Context
-import com.avesdrop.stocks.engine.Difficulty
+import com.avesdrop.stocks.engine.GameSetup
 import com.avesdrop.stocks.engine.GameState
 import com.avesdrop.stocks.engine.RunRecord
 import com.avesdrop.stocks.engine.Sim
@@ -85,11 +85,11 @@ class GameRepository(context: Context) {
         mutex.withLock { sim?.let { saveLocked(it.s, System.currentTimeMillis()) } }
     }
 
-    suspend fun newGame(difficulty: Difficulty) = withContext(Dispatchers.Default) {
+    suspend fun newGame(setup: GameSetup) = withContext(Dispatchers.Default) {
         mutex.withLock {
             ensureLoaded()
             val now = System.currentTimeMillis()
-            val state = World.newGame(Random.nextLong(), difficulty, now)
+            val state = World.newGame(Random.nextLong(), setup, now)
             val sm = Sim(state)
             sim = sm
             saveLocked(state, now)
@@ -177,17 +177,18 @@ class GameRepository(context: Context) {
     private fun archiveIfEnded(s: GameState): Boolean {
         if (s.status == Status.PLAYING || s.archived) return false
         s.archived = true
-        history.add(
-            RunRecord(
-                difficulty = s.difficulty,
-                status = s.status,
-                days = s.endTick.coerceAtLeast(0L) / com.avesdrop.stocks.engine.Cfg.TICKS_PER_DAY,
-                finalNetWorth = s.endNetWorth,
-                peakNetWorth = s.account.peakNetWorth,
-                trades = s.account.trades,
-                endedMs = System.currentTimeMillis(),
-            ),
+        // Runs that ended before scoring existed (old saves) have no record; fall back to the basics.
+        val rec = s.record ?: RunRecord(
+            difficulty = s.difficulty,
+            status = s.status,
+            days = s.endTick.coerceAtLeast(0L) / com.avesdrop.stocks.engine.Cfg.TICKS_PER_DAY,
+            finalNetWorth = s.endNetWorth,
+            peakNetWorth = s.account.peakNetWorth,
+            trades = s.account.trades,
+            endedMs = 0L,
         )
+        rec.endedMs = System.currentTimeMillis()
+        history.add(rec)
         try {
             store.saveHistory(history)
         } catch (e: Exception) {

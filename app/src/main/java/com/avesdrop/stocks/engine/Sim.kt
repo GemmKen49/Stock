@@ -58,6 +58,8 @@ class Sim(val s: GameState) {
         return null
     }
 
+    fun traderNetWorth(t: Trader): Double = traders.netWorth(t)
+
     fun netWorth(): Double {
         val a = s.account
         var v = a.cash
@@ -529,7 +531,16 @@ class Sim(val s: GameState) {
             for (st in s.stocks) { st.daily.addCapped(st.price, Cfg.DAILY_POINTS); st.prevClose = st.price }
             s.indexDaily.addCapped(s.index, Cfg.DAILY_POINTS)
             for (t in s.traders) t.nwDaily.addCapped(traders.netWorth(t), Cfg.DAILY_POINTS)
-            if (player) s.nwDaily.addCapped(netWorth(), Cfg.DAILY_POINTS)
+            if (player) {
+                s.nwDaily.addCapped(netWorth(), Cfg.DAILY_POINTS)
+                if (s.dayOf(s.tick) % s.nwStride == 0L) {
+                    s.nwLong.add(netWorth())
+                    if (s.nwLong.size > 600) {
+                        val keep = s.nwLong.filterIndexed { i, _ -> i % 2 == 0 }
+                        s.nwLong.clear(); s.nwLong.addAll(keep); s.nwStride *= 2
+                    }
+                }
+            }
         }
     }
 
@@ -538,7 +549,7 @@ class Sim(val s: GameState) {
     private fun playerTick() {
         val a = s.account
         val d = s.difficulty
-        val burn = d.startCash * d.dailyBurnPct / Cfg.TICKS_PER_DAY
+        val burn = s.initialCash * d.dailyBurnPct / Cfg.TICKS_PER_DAY
         a.cash -= burn
         a.overheadPaid += burn
         if (a.cash < 0) {
@@ -565,8 +576,29 @@ class Sim(val s: GameState) {
         checkMargin()
         val nw = netWorth()
         if (nw > a.peakNetWorth) a.peakNetWorth = nw
+        if (a.peakNetWorth > 0.0) {
+            val dd = (a.peakNetWorth - nw) / a.peakNetWorth
+            if (dd > a.maxDrawdown) a.maxDrawdown = dd
+        }
         if (nw <= 0.0) endGame(Status.BANKRUPT)
-        else if (nw >= d.target) endGame(Status.WON)
+        else if (s.mode.hasGoal && nw >= s.goal) endGame(Status.WON)
+        else if (s.tick >= s.deadlineTick) {
+            endGame(if (s.mode == GameMode.TIMED_RANK && rankNow() == 1) Status.WON else Status.TIMEUP)
+        }
+    }
+
+    /** Player's leaderboard position by return since the run began (1 = best). */
+    fun rankNow(): Int = leaderboard().indexOfFirst { it.player } + 1
+
+    /** Player and all AI traders, best return first. */
+    fun leaderboard(): List<BoardLine> {
+        val rows = ArrayList<BoardLine>(s.traders.size + 1)
+        rows.add(BoardLine("You", "Player", netWorth() / s.initialCash - 1.0, true))
+        for (t in s.traders) {
+            val base = if (t.baseNw > 0.0) t.baseNw else t.startCapital
+            rows.add(BoardLine(t.name, t.type.label, traders.netWorth(t) / base - 1.0))
+        }
+        return rows.sortedByDescending { it.ret }
     }
 
     private fun closeForced(p: Position, st: Stock, label: String, kind: LogKind) {
@@ -597,9 +629,16 @@ class Sim(val s: GameState) {
         s.status = status
         s.endTick = s.tick
         s.endNetWorth = netWorth()
+        val record = Scoring.build(this, status)
+        s.record = record
         val msg = when (status) {
-            Status.WON -> "You reached ${money(s.difficulty.target)}. You are the Stock Boss!"
+            Status.WON ->
+                if (s.mode.hasGoal) "You reached ${money(s.goal)}. You are the Stock Boss!"
+                else "Time's up. You finished #1 of ${record.participants}. You are the Stock Boss!"
             Status.BANKRUPT -> "Bankrupt. Your net worth fell to ${money(s.endNetWorth)}."
+            Status.TIMEUP ->
+                if (s.mode.hasGoal) "Time's up. You finished with ${money(s.endNetWorth)}, short of ${money(s.goal)}."
+                else "Time's up. You finished #${record.rank} of ${record.participants}."
             else -> "Run abandoned."
         }
         logEntry(msg, LogKind.SYSTEM, true)

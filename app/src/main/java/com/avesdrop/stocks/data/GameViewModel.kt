@@ -4,7 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.avesdrop.stocks.StockApp
-import com.avesdrop.stocks.engine.Difficulty
+import com.avesdrop.stocks.engine.GameSetup
 import com.avesdrop.stocks.engine.Status
 import com.avesdrop.stocks.engine.TradeResult
 import kotlinx.coroutines.NonCancellable
@@ -38,7 +38,9 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         try {
             while (true) {
                 val alerts = repo.advance()
-                alerts.takeLast(3).forEach { _banners.tryEmit(it) }
+                // One calm toast per batch, however many alerts piled up.
+                if (alerts.size == 1) _banners.tryEmit(alerts[0])
+                else if (alerts.size > 1) _banners.tryEmit("${alerts.size} alerts. Latest: ${alerts.last()}")
                 delay(400)
             }
         } finally {
@@ -49,9 +51,9 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun start(difficulty: Difficulty) {
+    fun start(setup: GameSetup) {
         viewModelScope.launch {
-            repo.newGame(difficulty)
+            repo.newGame(setup)
             Scheduler.ensure(getApplication<Application>())
         }
     }

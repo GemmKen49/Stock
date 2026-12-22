@@ -36,10 +36,18 @@ enum class Difficulty(
     EASY("Easy", 25_000.0, 500_000.0, 0.0005, 0.0003, 0.7, 0.9, "Bigger bankroll, lower target, gentler crashes."),
     NORMAL("Normal", 10_000.0, 1_000_000.0, 0.001, 0.0006, 1.0, 1.0, "The standard climb from $10K to $1M."),
     HARD("Hard", 5_000.0, 1_000_000.0, 0.002, 0.001, 1.4, 1.15, "Tiny bankroll, heavy costs, frequent brutal crashes."),
+    CUSTOM("Custom", 10_000.0, 1_000_000.0, 0.001, 0.0006, 1.0, 1.0, "Pick your own bankroll, goal and time limit."),
 }
 
 @Serializable
-enum class Status { PLAYING, WON, BANKRUPT, ABANDONED }
+enum class GameMode(val label: String, val blurb: String, val hasGoal: Boolean, val timed: Boolean) {
+    GOAL("Goal run", "Reach the goal amount before you go bankrupt. No time limit.", true, false),
+    TIMED_GOAL("Timed + goal", "Reach the goal before the clock runs out.", true, true),
+    TIMED_RANK("Timed leaderboard", "No goal. When time is up, finish #1 on the leaderboard against the AI traders.", false, true),
+}
+
+@Serializable
+enum class Status { PLAYING, WON, BANKRUPT, ABANDONED, TIMEUP }
 
 @Serializable
 enum class Sector(val label: String) {
@@ -176,6 +184,8 @@ class Trader(
     var generation: Int = 1,
     val nwDaily: MutableList<Double> = mutableListOf(),
     val actions: MutableList<TraderAction> = mutableListOf(),
+    /** Net worth when the run began; 0 means "use startCapital" (old saves). */
+    var baseNw: Double = 0.0,
 )
 
 @Serializable
@@ -198,6 +208,7 @@ class Account(
     var trades: Int = 0,
     var marginCalls: Int = 0,
     var peakNetWorth: Double = 0.0,
+    var maxDrawdown: Double = 0.0,
 )
 
 @Serializable
@@ -233,9 +244,29 @@ class GameState(
     var endTick: Long = -1,
     var endNetWorth: Double = 0.0,
     var archived: Boolean = false,
+    var mode: GameMode = GameMode.GOAL,
+    var startCash: Double = 0.0,
+    var target: Double = 0.0,
+    var timeLimitDays: Int = 0,
+    var runStartTick: Long = 0,
+    val nwLong: MutableList<Double> = mutableListOf(),
+    var nwStride: Int = 5,
+    var record: RunRecord? = null,
 ) {
-    val day: Long get() = tick / Cfg.TICKS_PER_DAY
+    /** Opening bankroll; falls back to the preset for saves from before custom setups existed. */
+    val initialCash: Double get() = if (startCash > 0.0) startCash else difficulty.startCash
+    val goal: Double get() = if (target > 0.0) target else difficulty.target
+    /** Trading days since the run began (the world's warm-up does not count). */
+    val day: Long get() = dayOf(tick)
+    fun dayOf(t: Long): Long = maxOf(0L, t - runStartTick) / Cfg.TICKS_PER_DAY
+    val deadlineTick: Long get() = if (mode.timed && timeLimitDays > 0) runStartTick + timeLimitDays.toLong() * Cfg.TICKS_PER_DAY else Long.MAX_VALUE
 }
+
+@Serializable
+class ScoreLine(val label: String, val value: Double, val multiplier: Boolean = false)
+
+@Serializable
+class BoardLine(val name: String, val label: String, val ret: Double, val player: Boolean = false)
 
 @Serializable
 class RunRecord(
@@ -245,7 +276,24 @@ class RunRecord(
     val finalNetWorth: Double,
     val peakNetWorth: Double,
     val trades: Int,
-    val endedMs: Long,
+    var endedMs: Long,
+    val mode: GameMode = GameMode.GOAL,
+    val startCash: Double = 0.0,
+    val target: Double = 0.0,
+    val timeLimitDays: Int = 0,
+    val maxDrawdown: Double = 0.0,
+    val marginCalls: Int = 0,
+    val feesPaid: Double = 0.0,
+    val interestPaid: Double = 0.0,
+    val overheadPaid: Double = 0.0,
+    val realizedPnl: Double = 0.0,
+    val rank: Int = 0,
+    val participants: Int = 0,
+    val score: Int = 0,
+    val title: String = "",
+    val breakdown: List<ScoreLine> = emptyList(),
+    val board: List<BoardLine> = emptyList(),
+    val nwSeries: List<Double> = emptyList(),
 )
 
 @Serializable

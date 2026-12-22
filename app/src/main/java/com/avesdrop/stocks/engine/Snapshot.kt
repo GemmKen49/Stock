@@ -118,6 +118,12 @@ data class Snapshot(
     val endTick: Long,
     val endNetWorth: Double,
     val lastNotifiedId: Long,
+    val mode: GameMode,
+    val timeLimitDays: Int,
+    /** Trading days remaining, or -1 when the run has no time limit. */
+    val daysLeft: Long,
+    val participants: Int,
+    val record: RunRecord?,
 ) {
     val year: Long get() = day / 252 + 1
     val dayOfYear: Long get() = day % 252 + 1
@@ -146,13 +152,13 @@ object Snapshots {
                 name = t.name,
                 type = t.type,
                 netWorth = tnw,
-                returnPct = tnw / t.startCapital - 1.0,
+                returnPct = tnw / (if (t.baseNw > 0.0) t.baseNw else t.startCapital) - 1.0,
                 cash = t.cash,
                 holdings = t.holdings.entries
                     .map { (tk, sh) -> tk to sh * (sim.stock(tk)?.price ?: 0.0) }
                     .filter { it.second > 0.0 }
                     .sortedByDescending { it.second },
-                actions = t.actions.asReversed().map { ActionView(it.tick / Cfg.TICKS_PER_DAY, it.text) },
+                actions = t.actions.asReversed().map { ActionView(s.dayOf(it.tick), it.text) },
                 nwDaily = t.nwDaily.toList(),
                 generation = t.generation,
             )
@@ -202,12 +208,18 @@ object Snapshots {
 
         val fear = sim.fearIndex()
         val ratio = sim.marginRatio()
-        val progress = if (nw <= s.difficulty.startCash) {
+        val start = s.initialCash
+        val goal = s.goal
+        val progress = if (nw <= start) {
             0.0
         } else {
-            (ln(nw / s.difficulty.startCash) / ln(s.difficulty.target / s.difficulty.startCash)).coerceIn(0.0, 1.0)
+            (ln(nw / start) / ln(goal / start)).coerceIn(0.0, 1.0)
         }
-        val myReturn = nw / s.difficulty.startCash - 1.0
+        val myReturn = nw / start - 1.0
+        val daysLeft = if (s.mode.timed && s.timeLimitDays > 0) {
+            val left = s.deadlineTick - s.tick
+            if (left <= 0L) 0L else (left + Cfg.TICKS_PER_DAY - 1) / Cfg.TICKS_PER_DAY
+        } else -1L
         val rank = 1 + traderViews.count { it.returnPct > myReturn }
 
         return Snapshot(
@@ -216,8 +228,8 @@ object Snapshots {
             day = s.day,
             tickInDay = (s.tick % Cfg.TICKS_PER_DAY).toInt(),
             netWorth = nw,
-            target = s.difficulty.target,
-            startCash = s.difficulty.startCash,
+            target = goal,
+            startCash = start,
             progress = progress,
             account = AccountView(
                 cash = a.cash,
@@ -233,15 +245,15 @@ object Snapshots {
                 trades = a.trades,
                 marginCalls = a.marginCalls,
                 peakNetWorth = a.peakNetWorth,
-                dailyOverhead = s.difficulty.startCash * s.difficulty.dailyBurnPct,
+                dailyOverhead = start * s.difficulty.dailyBurnPct,
             ),
             stocks = stockViews,
             positions = positionViews,
             traders = traderViews,
             news = s.news.asReversed().map {
-                NewsView(it.id, it.tick / Cfg.TICKS_PER_DAY, it.headline, it.ticker, it.sector, it.sentiment, it.kind, it.important)
+                NewsView(it.id, s.dayOf(it.tick), it.headline, it.ticker, it.sector, it.sentiment, it.kind, it.important)
             },
-            log = s.log.asReversed().map { LogView(it.id, it.tick / Cfg.TICKS_PER_DAY, it.text, it.kind, it.important) },
+            log = s.log.asReversed().map { LogView(it.id, s.dayOf(it.tick), it.text, it.kind, it.important) },
             index = s.index,
             indexIntraday = s.indexIntraday.toList(),
             indexDaily = s.indexDaily.toList(),
@@ -254,6 +266,11 @@ object Snapshots {
             endTick = s.endTick,
             endNetWorth = s.endNetWorth,
             lastNotifiedId = s.lastNotifiedId,
+            mode = s.mode,
+            timeLimitDays = s.timeLimitDays,
+            daysLeft = daysLeft,
+            participants = s.traders.size + 1,
+            record = s.record,
         )
     }
 }

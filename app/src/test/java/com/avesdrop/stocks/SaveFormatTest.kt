@@ -1,7 +1,10 @@
 package com.avesdrop.stocks
 
 import com.avesdrop.stocks.engine.Difficulty
+import com.avesdrop.stocks.engine.GameMode
+import com.avesdrop.stocks.engine.GameSetup
 import com.avesdrop.stocks.engine.GameState
+import com.avesdrop.stocks.engine.SetupOptions
 import com.avesdrop.stocks.engine.RunHistory
 import com.avesdrop.stocks.engine.RunRecord
 import com.avesdrop.stocks.engine.Sim
@@ -9,6 +12,8 @@ import com.avesdrop.stocks.engine.Status
 import com.avesdrop.stocks.engine.TradeResult
 import com.avesdrop.stocks.engine.World
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,5 +60,34 @@ class SaveFormatTest {
         val back = json.decodeFromString(RunHistory.serializer(), json.encodeToString(RunHistory.serializer(), h))
         assertEquals(1, back.runs.size)
         assertEquals(Status.WON, back.runs[0].status)
+    }
+
+    @Test
+    fun timedRunAndFinishedRecordRoundTrip() {
+        val setup = GameSetup(Difficulty.CUSTOM, GameMode.TIMED_GOAL, 5_000.0, 50_000.0, SetupOptions.MIN_DAYS).validated()
+        val state = World.newGame(4, setup, 0L)
+        val sim = Sim(state)
+        sim.abandon()
+        val back = json.decodeFromString(GameState.serializer(), json.encodeToString(GameState.serializer(), state))
+        assertEquals(GameMode.TIMED_GOAL, back.mode)
+        assertEquals(5_000.0, back.initialCash, 0.0)
+        assertEquals(50_000.0, back.goal, 0.0)
+        assertEquals(SetupOptions.MIN_DAYS, back.timeLimitDays)
+        assertEquals(state.runStartTick, back.runStartTick)
+        assertEquals(16, back.record!!.board.size - 1)
+        assertEquals(Status.ABANDONED, back.record!!.status)
+    }
+
+    @Test
+    fun savesFromBeforeModesStillLoad() {
+        val state = World.newGame(6, Difficulty.NORMAL, 0L)
+        val text = json.encodeToString(GameState.serializer(), state)
+        val stripped = Json.parseToJsonElement(text).jsonObject.filterKeys {
+            it !in setOf("mode", "startCash", "target", "timeLimitDays", "runStartTick", "nwLong", "nwStride", "record")
+        }
+        val old = json.decodeFromString(GameState.serializer(), JsonObject(stripped).toString())
+        assertEquals(GameMode.GOAL, old.mode)
+        assertEquals(Difficulty.NORMAL.startCash, old.initialCash, 0.0)
+        assertEquals(Difficulty.NORMAL.target, old.goal, 0.0)
     }
 }

@@ -39,7 +39,7 @@ fun TradersTab(snap: Snapshot, onOpen: (Int) -> Unit) {
     ) {
         item {
             Text(
-                "Leaderboard by total return. Tap a trader to see their style, holdings and latest moves.",
+                "Leaderboard by return since the run began. Tap a trader to see their style, holdings and latest moves.",
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant,
             )
@@ -90,7 +90,7 @@ fun TraderDetail(snap: Snapshot, id: Int, onBack: () -> Unit, onOpenStock: (Stri
                 Pill(t.type.label, cs.secondary)
                 Text(t.type.blurb, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                 StatLine("Net worth", money(t.netWorth), bold = true)
-                StatLine("Return since start", fmtPct(t.returnPct, 0), valueColor = changeColor(t.returnPct))
+                StatLine("Return since run began", fmtPct(t.returnPct, 0), valueColor = changeColor(t.returnPct))
                 StatLine("Cash", money(t.cash))
                 if (t.generation > 1) StatLine("Times recapitalized", (t.generation - 1).toString())
                 if (t.nwDaily.size >= 2) {

@@ -34,9 +34,9 @@ class MainActivity : ComponentActivity() {
             StockBossTheme {
                 StockBossApp(
                     vm = vm,
-                    onStartRun = { difficulty ->
+                    onStartRun = { setup ->
                         requestNotificationPermission()
-                        vm.start(difficulty)
+                        vm.start(setup)
                     },
                 )
             }

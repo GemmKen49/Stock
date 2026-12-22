@@ -5,15 +5,23 @@ import kotlin.random.Random
 object World {
     private const val WARMUP_DAYS = 130
 
-    fun newGame(seed: Long, difficulty: Difficulty, nowMs: Long): GameState {
+    fun newGame(seed: Long, difficulty: Difficulty, nowMs: Long): GameState =
+        newGame(seed, GameSetup.preset(difficulty, GameMode.GOAL), nowMs)
+
+    fun newGame(seed: Long, setup0: GameSetup, nowMs: Long): GameState {
+        val setup = setup0.validated()
         val rnd = Random(seed)
         val s = GameState(
             seed = seed,
-            difficulty = difficulty,
+            difficulty = setup.difficulty,
             startMs = nowMs,
             lastTickMs = nowMs,
-            account = Account(cash = difficulty.startCash),
+            account = Account(cash = setup.startCash),
         )
+        s.mode = setup.mode
+        s.startCash = setup.startCash
+        s.target = setup.target
+        s.timeLimitDays = setup.timeLimitDays
         // Stocks: 4 per sector with a mix of archetypes.
         for (sec in Sector.values()) {
             val growthy = sec == Sector.TECH || sec == Sector.HEALTH || sec == Sector.CONSUMER
@@ -53,12 +61,25 @@ object World {
         repeat(WARMUP_DAYS * Cfg.TICKS_PER_DAY) { sim.step(false) }
         sim.settleAfterWarmup()
         // Record the opening point of the player's net-worth chart.
-        s.nwIntraday.add(difficulty.startCash)
-        s.nwDaily.add(difficulty.startCash)
-        s.account.peakNetWorth = difficulty.startCash
+        s.runStartTick = s.tick
+        for (t in s.traders) t.baseNw = sim.traderNetWorth(t)
+        s.nwIntraday.add(setup.startCash)
+        s.nwDaily.add(setup.startCash)
+        s.nwLong.add(setup.startCash)
+        s.account.peakNetWorth = setup.startCash
         s.lastTickMs = nowMs
-        sim.newsItem("Markets open. Reach ${money(difficulty.target)} before your money runs out.", null, null, 0, NewsKind.SYSTEM, false)
+        val opening = when (setup.mode) {
+            GameMode.GOAL -> "Markets open. Reach ${money(setup.target)} before your money runs out."
+            GameMode.TIMED_GOAL -> "Markets open. Reach ${money(setup.target)} within ${yearsText(setup.timeLimitDays)}."
+            GameMode.TIMED_RANK -> "Markets open. Finish first on the leaderboard when ${yearsText(setup.timeLimitDays)} are up."
+        }
+        sim.newsItem(opening, null, null, 0, NewsKind.SYSTEM, false)
         return s
+    }
+
+    private fun yearsText(days: Int): String {
+        val y = days / Cfg.DAYS_PER_YEAR
+        return if (y == Math.floor(y)) "${y.toInt()} years" else "%.1f years".format(java.util.Locale.US, y)
     }
 
     fun makeStock(rnd: Random, sector: Sector, a: Archetype, s: GameState, others: List<Stock>): Stock {
