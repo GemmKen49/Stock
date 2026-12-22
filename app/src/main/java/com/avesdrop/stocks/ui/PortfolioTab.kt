@@ -23,16 +23,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.avesdrop.stocks.data.GameViewModel
 import com.avesdrop.stocks.engine.Cfg
-import com.avesdrop.stocks.engine.LogKind
 import com.avesdrop.stocks.engine.Snapshot
 import com.avesdrop.stocks.engine.money
 import kotlin.math.abs
 
 @Composable
-fun PortfolioTab(snap: Snapshot, vm: GameViewModel, onOpen: (String) -> Unit) {
+fun PortfolioTab(snap: Snapshot, vm: GameViewModel, onOpen: (String) -> Unit, onOpenActivity: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val a = snap.account
     var range by rememberSaveable { mutableIntStateOf(0) }
@@ -123,20 +123,20 @@ fun PortfolioTab(snap: Snapshot, vm: GameViewModel, onOpen: (String) -> Unit) {
                 }
             }
         }
-        item { SectionTitle("Activity") }
-        if (snap.log.isEmpty()) {
-            item { Text("No activity yet.", color = cs.onSurfaceVariant) }
-        }
-        snap.log.take(30).forEach { l ->
-            item(key = "log_" + l.id) {
-                val c = when (l.kind) {
-                    LogKind.MARGIN -> cs.error
-                    LogKind.STOP -> cs.primary
-                    else -> cs.onSurface
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(fmtDay(l.day), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                    Text(l.text, style = MaterialTheme.typography.bodySmall, color = c)
+        item {
+            Panel(Modifier.clickable(onClick = onOpenActivity)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("Activity log", fontWeight = FontWeight.Bold)
+                        Text(
+                            snap.log.firstOrNull()?.text ?: "No activity yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text("\u203A", style = MaterialTheme.typography.headlineSmall, color = cs.onSurfaceVariant)
                 }
             }
         }

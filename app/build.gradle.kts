@@ -22,6 +22,8 @@ android {
         targetSdk = 35
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = "1.0.${System.getenv("VERSION_CODE") ?: "0"}"
+        // The game is English only; this drops the translated strings that libraries bundle.
+        resourceConfigurations += listOf("en")
     }
 
     signingConfigs {
@@ -37,9 +39,12 @@ android {
 
     buildTypes {
         release {
-            // Minification is off on purpose: the save format relies on kotlinx.serialization and this keeps
-            // the release build identical in behaviour to the debug build.
-            isMinifyEnabled = false
+            // R8 code shrinking + resource shrinking keep the APK small. The keep rules in proguard-rules.pro
+            // protect the serializable save-game classes. If a release build ever misbehaves, set
+            // isMinifyEnabled/isShrinkResources to false: the game does not depend on them.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
@@ -60,7 +65,13 @@ android {
     }
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/*.version",
+                "/META-INF/INDEX.LIST",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+            )
         }
     }
     testOptions {

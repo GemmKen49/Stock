@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -44,6 +45,7 @@ fun MainScreen(snap: Snapshot, vm: GameViewModel, snackbar: SnackbarHostState) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var ticker by rememberSaveable { mutableStateOf<String?>(null) }
     var traderId by rememberSaveable { mutableStateOf<Int?>(null) }
+    var activity by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val say: (String) -> Unit = { msg ->
         scope.launch {
@@ -52,9 +54,13 @@ fun MainScreen(snap: Snapshot, vm: GameViewModel, snackbar: SnackbarHostState) {
         }
     }
 
-    BackHandler(enabled = ticker != null || traderId != null) {
-        ticker = null
-        traderId = null
+    BackHandler(enabled = ticker != null || traderId != null || activity) {
+        if (ticker != null || traderId != null) {
+            ticker = null
+            traderId = null
+        } else {
+            activity = false
+        }
     }
 
     Scaffold(
@@ -66,11 +72,12 @@ fun MainScreen(snap: Snapshot, vm: GameViewModel, snackbar: SnackbarHostState) {
                 val items = listOf("Market" to "\uD83D\uDCC8", "Portfolio" to "\uD83D\uDCBC", "Traders" to "\uD83C\uDFE6", "News" to "\uD83D\uDCF0")
                 items.forEachIndexed { i, (label, glyph) ->
                     NavigationBarItem(
-                        selected = tab == i && ticker == null && traderId == null,
+                        selected = tab == i && ticker == null && traderId == null && !activity,
                         onClick = {
                             tab = i
                             ticker = null
                             traderId = null
+                            activity = false
                         },
                         icon = { Text(glyph, fontSize = 20.sp) },
                         label = { Text(label) },
@@ -79,7 +86,7 @@ fun MainScreen(snap: Snapshot, vm: GameViewModel, snackbar: SnackbarHostState) {
             }
         },
     ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
+        Box(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize()) {
             val t = ticker
             val tr = traderId
             when {
@@ -92,9 +99,10 @@ fun MainScreen(snap: Snapshot, vm: GameViewModel, snackbar: SnackbarHostState) {
                         ticker = sym
                     },
                 )
+                activity -> ActivityScreen(snap, onBack = { activity = false })
                 else -> when (tab) {
                     0 -> MarketTab(snap, onOpen = { ticker = it })
-                    1 -> PortfolioTab(snap, vm, onOpen = { ticker = it })
+                    1 -> PortfolioTab(snap, vm, onOpen = { ticker = it }, onOpenActivity = { activity = true })
                     2 -> TradersTab(snap, onOpen = { traderId = it })
                     else -> NewsTab(snap, onOpen = { ticker = it })
                 }
